@@ -1,0 +1,314 @@
+// ──────────────────────────────────────────────────────────────────────────
+// Paventra Architects — CMS database schema
+//
+// Modeled against the REAL frontend (src/app, src/components/sections) —
+// not just the original feature spec — so every field here is something
+// the site actually renders. Differences from a generic CMS schema:
+//
+//   • Image fields are dual-source: `xImage` / `imageUrl` columns hold an
+//     uploaded Cloudinary URL (nullable). `xImageQuery` columns hold a
+//     Pexels search fallback. Resolution order (handled in the service
+//     layer, see src/utils/resolveImage.ts):
+//       1. uploaded image if set
+//       2. Pexels search via the query string if set
+//       3. null → frontend shows its existing stone-colored placeholder
+//   • `Material` is a first-class entity — the live Services page and every
+//     Project detail page render a 5-item material palette
+//     (Concrete/Wood/Stone/Glass/Steel) that isn't in the original spec.
+//   • `AboutPage` is singleton config (founder story + philosophy/vision/
+//     mission), separate from `TeamMember` (repeatable) and
+//     `TimelineEntry` (repeatable) — the real About page has all three.
+//   • `HeroSection` has a video field, because the real Hero is video-first
+//     with a generated SVG wireframe as fallback, not an image.
+//   • `JournalPost` matches the spec's Blog fields, since the frontend's
+//     journal list page already matches that shape closely.
+// ──────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Auth ─────────────────────────────────────────────────────────────────
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  EDITOR
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  password     String // bcrypt hash
+  role         Role     @default(EDITOR)
+  refreshToken String? // current valid refresh token (hashed), rotated on each use
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("users")
+}
+
+// ── Hero (singleton — there is exactly one homepage hero) ─────────────────
+
+model HeroSection {
+  id              String   @id @default(cuid())
+  eyebrow         String   @default("Paventra Architects")
+  titleLine1      String   @default("Crafting Architecture")
+  titleLine2      String   @default("That Endures.")
+  backgroundVideo String? // Cloudinary video URL
+  videoQuery      String? @default("modern architecture cinematic exterior") // Pexels video fallback search
+  buttonText      String?
+  buttonLink      String?
+  active          Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+
+  @@map("hero_section")
+}
+
+// ── About page (singleton founder/company content) ────────────────────────
+
+model AboutPage {
+  id                 String   @id @default(cuid())
+  eyebrow            String   @default("Founder Story")
+  headline           String
+  companyDescription String   @db.Text
+  philosophy         String   @db.Text
+  vision             String   @db.Text
+  mission            String   @db.Text
+  founderName        String?
+  founderImage       String? // Cloudinary
+  heroImageQuery      String?  @default("architecture studio drawing desk")
+  experienceYears    Int?
+  updatedAt          DateTime @updatedAt
+
+  @@map("about_page")
+}
+
+model TeamMember {
+  id           String   @id @default(cuid())
+  name         String
+  designation  String
+  bio          String?  @db.Text
+  image        String? // Cloudinary
+  linkedin     String?
+  instagram    String?
+  displayOrder Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("team_members")
+  @@index([displayOrder])
+}
+
+model TimelineEntry {
+  id           String   @id @default(cuid())
+  year         String
+  text         String   @db.Text
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  @@map("timeline_entries")
+  @@index([displayOrder])
+}
+
+// ── Services ────────────────────────────────────────────────────────────
+
+model Service {
+  id               String   @id @default(cuid())
+  title            String
+  slug             String   @unique
+  shortDescription String   @db.Text
+  fullDescription  String?  @db.Text
+  icon             String?
+  coverImage       String? // Cloudinary
+  imageQuery       String? // Pexels fallback
+  displayOrder     Int      @default(0)
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("services")
+  @@index([displayOrder])
+  @@index([active])
+}
+
+// Material palette — shared between the Services page and every Project
+// detail page ("Concrete", "Wood", "Stone", "Glass", "Steel" today).
+model Material {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  detail       String   @db.Text
+  image        String? // Cloudinary
+  imageQuery   String? // Pexels fallback
+  displayOrder Int      @default(0)
+  active       Boolean  @default(true)
+
+  @@map("materials")
+  @@index([displayOrder])
+}
+
+// ── Projects ────────────────────────────────────────────────────────────
+
+enum ProjectStatus {
+  COMPLETED
+  ONGOING
+  CONCEPT
+}
+
+model Project {
+  id              String         @id @default(cuid())
+  title           String
+  slug            String         @unique
+  location        String // city, e.g. "Ahmedabad"
+  year            String
+  category        String // "Residential" | "Commercial" | "Hospitality" | "Institutional" | "Interior Design" | "Urban Planning"
+  area            String?
+  client          String?
+  status          ProjectStatus  @default(COMPLETED)
+  blurb           String         @db.Text // short card description (was "blurb" on the live site)
+  description     String?        @db.Text // long-form overview shown on detail page
+  challenge       String?        @db.Text
+  solution         String?        @db.Text
+  designBrief     String?        @db.Text
+  siteContext     String?        @db.Text
+  featured        Boolean        @default(false)
+  active          Boolean        @default(true)
+  size            String         @default("small") // "large" | "small" — controls grid span on the live site
+  imageQuery      String? // Pexels fallback search used for hero/gallery when no uploads exist
+  seoTitle        String?
+  seoDescription  String?        @db.Text
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  images ProjectImage[]
+
+  @@map("projects")
+  @@index([featured])
+  @@index([active])
+  @@index([category])
+}
+
+model ProjectImage {
+  id           String   @id @default(cuid())
+  projectId    String
+  imageUrl     String // Cloudinary
+  altText      String?
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_images")
+  @@index([projectId])
+  @@index([displayOrder])
+}
+
+// ── Testimonials ────────────────────────────────────────────────────────
+
+model Testimonial {
+  id          String   @id @default(cuid())
+  clientName  String
+  company     String?
+  designation String?
+  projectName String? // the live site shows "project" (e.g. "Kankaria Residence") rather than a company for most cards
+  image        String? // Cloudinary
+  rating      Int?     @default(5)
+  review      String   @db.Text
+  displayOrder Int     @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@map("testimonials")
+  @@index([active])
+}
+
+// ── Journal / Blog ──────────────────────────────────────────────────────
+
+model JournalPost {
+  id             String    @id @default(cuid())
+  title          String
+  slug           String    @unique
+  category       String? // e.g. "Material Research", "Case Studies"
+  excerpt        String    @db.Text
+  content        String    @db.Text // rich text HTML from the admin editor
+  featuredImage  String? // Cloudinary
+  imageQuery     String? // Pexels fallback
+  seoTitle       String?
+  seoDescription String?   @db.Text
+  published      Boolean   @default(false)
+  publishedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@map("journal_posts")
+  @@index([published])
+  @@index([publishedAt])
+}
+
+// ── Contact ─────────────────────────────────────────────────────────────
+
+// Singleton — studio contact details shown on the Contact page.
+model ContactInfo {
+  id            String   @id @default(cuid())
+  officeAddress String   @db.Text
+  city          String   @default("Ahmedabad")
+  state         String   @default("Gujarat")
+  country       String   @default("India")
+  phone         String?
+  email         String?
+  mapEmbed      String?  @db.Text
+  instagram     String?
+  linkedin      String?
+  whatsapp      String?
+  updatedAt     DateTime @updatedAt
+
+  @@map("contact_info")
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CLOSED
+  SPAM
+}
+
+model ContactLead {
+  id          String     @id @default(cuid())
+  name        String
+  email       String
+  phone       String?
+  message     String     @db.Text
+  projectType String?
+  status      LeadStatus @default(NEW)
+  createdAt   DateTime   @default(now())
+
+  @@map("contact_leads")
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ── Media Library ───────────────────────────────────────────────────────
+
+model MediaAsset {
+  id           String   @id @default(cuid())
+  url          String
+  publicId     String // Cloudinary public_id, needed to delete the asset later
+  format       String?
+  width        Int?
+  height       Int?
+  bytes        Int?
+  originalName String?
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  @@map("media_assets")
+  @@index([createdAt])
+}
